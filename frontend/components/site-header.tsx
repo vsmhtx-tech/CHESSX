@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Crown, Menu, X } from 'lucide-react'
 
 const NAV_LINKS = [
@@ -33,10 +34,7 @@ export function SiteHeader() {
           <ul className="flex items-center gap-8">
             {NAV_LINKS.map((link) => (
               <li key={link.href}>
-                <a
-                  href={link.href}
-                  className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
+                <a href={link.href} className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
                   {link.label}
                 </a>
               </li>
@@ -45,18 +43,12 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-3 md:flex">
-          <a
-            href="#"
-            className="rounded-md px-4 py-2 text-sm font-medium text-foreground transition-colors hover:text-primary"
-          >
+          <Link href="/auth/login" className="rounded-md px-4 py-2 text-sm font-medium text-foreground transition-colors hover:text-primary">
             Sign in
-          </a>
-          <a
-            href="#play"
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
-          >
+          </Link>
+          <Link href="/auth/signup" className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90">
             Join free
-          </a>
+          </Link>
         </div>
 
         <button
@@ -76,29 +68,18 @@ export function SiteHeader() {
           <ul className="flex flex-col px-5 py-4">
             {NAV_LINKS.map((link) => (
               <li key={link.href}>
-                <a
-                  href={link.href}
-                  onClick={() => setOpen(false)}
-                  className="block py-3 text-base font-medium text-foreground"
-                >
+                <a href={link.href} onClick={() => setOpen(false)} className="block py-3 text-base font-medium text-foreground">
                   {link.label}
                 </a>
               </li>
             ))}
             <li className="flex gap-3 pt-4">
-              <a
-                href="#"
-                className="flex-1 rounded-md border border-border py-2.5 text-center text-sm font-medium text-foreground"
-              >
+              <Link href="/auth/login" onClick={() => setOpen(false)} className="flex-1 rounded-md border border-border py-2.5 text-center text-sm font-medium text-foreground">
                 Sign in
-              </a>
-              <a
-                href="#play"
-                onClick={() => setOpen(false)}
-                className="flex-1 rounded-md bg-primary py-2.5 text-center text-sm font-semibold text-primary-foreground"
-              >
+              </Link>
+              <Link href="/auth/signup" onClick={() => setOpen(false)} className="flex-1 rounded-md bg-primary py-2.5 text-center text-sm font-semibold text-primary-foreground">
                 Join free
-              </a>
+              </Link>
             </li>
           </ul>
         </nav>

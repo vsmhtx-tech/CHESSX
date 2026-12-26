@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { Cpu, Swords } from 'lucide-react'
 import { ChessBoard } from '@/components/chess-board'
 
@@ -31,20 +32,21 @@ export function Hero() {
             className="rise flex w-full flex-col gap-3 sm:w-auto sm:flex-row"
             style={{ animationDelay: '240ms' }}
           >
-            <a
-              href="#"
+            <Link
+              href="/play"
               className="group flex items-center justify-center gap-3 rounded-md bg-primary px-7 py-4 text-base font-semibold text-primary-foreground transition-all hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/20"
             >
               <Swords className="size-5" aria-hidden="true" />
               Play Online
-            </a>
-            <a
-              href="#"
+            </Link>
+
+            <Link
+              href="/play?opponent=ai"
               className="flex items-center justify-center gap-3 rounded-md border border-foreground/25 px-7 py-4 text-base font-semibold text-foreground transition-all hover:-translate-y-0.5 hover:border-foreground"
             >
               <Cpu className="size-5" aria-hidden="true" />
               Play vs Computer
-            </a>
+            </Link>
           </div>
 
           <p className="rise flex items-center gap-2 text-sm text-muted-foreground" style={{ animationDelay: '320ms' }}>

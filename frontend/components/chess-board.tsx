@@ -1,11 +1,13 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Chess, type Square } from 'chess.js'
+import Link from 'next/link'
+import { Chess, type Move, type Square } from 'chess.js'
 import { RotateCcw, Undo2 } from 'lucide-react'
 import { FILES, GLYPHS, PIECE_NAMES } from '@/lib/chess'
 import { cn } from '@/lib/utils'
 import { playSound } from '@/lib/sounds'
+import type { Difficulty, AIMove } from '@/lib/ai/engine'
 
 const INITIAL_TIME = 600
 
@@ -13,7 +15,7 @@ type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 
 export type ChessBoardProps = {
   opponent?: 'human' | 'ai'
-  difficulty?: 'easy' | 'medium' | 'hard'
+  difficulty?: Difficulty
   playerColor?: 'w' | 'b'
 }
 
@@ -21,6 +23,12 @@ type PendingPromotion = {
   from: Square
   to: Square
   color: 'w' | 'b'
+}
+
+type WorkerResponse = {
+  move: AIMove | null
+  requestId: number
+  error?: string
 }
 
 function formatTime(seconds: number) {
@@ -45,8 +53,11 @@ export function ChessBoard({
 
   const [whiteTime, setWhiteTime] = useState(INITIAL_TIME)
   const [blackTime, setBlackTime] = useState(INITIAL_TIME)
+  const [gameStarted, setGameStarted] = useState(false)
+  const [aiThinking, setAiThinking] = useState(false)
 
   const gameOverSoundPlayed = useRef(false)
+  const requestIdRef = useRef(0)
 
   const turn = game.turn()
   const board = game.board()
@@ -54,8 +65,12 @@ export function ChessBoard({
   const clockExpired = whiteTime === 0 || blackTime === 0
   const gameOver = game.isGameOver() || clockExpired
 
+  const aiColor = playerColor === 'w' ? 'b' : 'w'
+  const isAITurn = opponent === 'ai' && turn === aiColor
+
+  // Timer starts only after the first successful move.
   useEffect(() => {
-    if (gameOver) return
+    if (!gameStarted || gameOver) return
 
     const timer = window.setInterval(() => {
       if (turn === 'w') {
@@ -66,7 +81,7 @@ export function ChessBoard({
     }, 1000)
 
     return () => window.clearInterval(timer)
-  }, [turn, gameOver])
+  }, [turn, gameOver, gameStarted])
 
   useEffect(() => {
     if (gameOver && !gameOverSoundPlayed.current) {
@@ -76,13 +91,13 @@ export function ChessBoard({
   }, [gameOver])
 
   const legalMoves = useMemo(() => {
-    if (!selected || gameOver || pendingPromotion) return []
+    if (!selected || gameOver || pendingPromotion || isAITurn) return []
 
     return game.moves({
       square: selected,
       verbose: true,
     })
-  }, [game, selected, gameOver, pendingPromotion])
+  }, [game, selected, gameOver, pendingPromotion, isAITurn])
 
   const targets = legalMoves.map((move) => move.to)
 
@@ -103,15 +118,20 @@ export function ChessBoard({
     }
   }
 
-  function commitMove(from: Square, to: Square, promotion?: PromotionPiece) {
+  function commitMove(
+    from: Square,
+    to: Square,
+    promotion?: PromotionPiece
+  ) {
     const nextGame = new Chess(game.fen())
 
     try {
       const playedMove = nextGame.move(
-        promotion ? { from, to, promotion } : { from, to },
+        promotion ? { from, to, promotion } : { from, to }
       )
 
       setGame(nextGame)
+      setGameStarted(true)
       setLastMove([from, to])
       playMoveSound(nextGame, Boolean(playedMove.captured))
     } catch {
@@ -125,8 +145,72 @@ export function ChessBoard({
     setSelected(null)
   }
 
+  // AI move calculation
+  useEffect(() => {
+    if (
+      opponent !== 'ai' ||
+      !isAITurn ||
+      gameOver ||
+      pendingPromotion
+    ) {
+      return
+    }
+
+    const requestId = ++requestIdRef.current
+    const currentFen = game.fen()
+
+    const worker = new Worker(
+      new URL('../lib/ai/worker.ts', import.meta.url)
+    )
+
+    const timeout = window.setTimeout(() => {
+      setAiThinking(true)
+      worker.postMessage({
+        fen: currentFen,
+        difficulty,
+        requestId,
+      })
+    }, 400)
+
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      const response = event.data
+
+      if (response.requestId !== requestId) return
+
+      setAiThinking(false)
+
+      if (response.error) {
+        console.error('AI error:', response.error)
+        return
+      }
+
+      if (response.move) {
+        const { from, to, promotion } = response.move
+        commitMove(from, to, promotion)
+      }
+    }
+
+    worker.onerror = (event) => {
+      console.error('AI worker error:', event.message)
+      setAiThinking(false)
+    }
+
+    return () => {
+      window.clearTimeout(timeout)
+      worker.terminate()
+      requestIdRef.current++
+    }
+  }, [
+    game,
+    opponent,
+    isAITurn,
+    gameOver,
+    pendingPromotion,
+    difficulty,
+  ])
+
   function handleSquare(r: number, c: number) {
-    if (gameOver || pendingPromotion) return
+    if (gameOver || pendingPromotion || isAITurn) return
 
     const square = squareName(r, c)
     const piece = board[r][c]
@@ -177,6 +261,7 @@ export function ChessBoard({
 
     setGame(nextGame)
     gameOverSoundPlayed.current = false
+    setAiThinking(false)
 
     const previousMoves = nextGame.history({ verbose: true })
     const previous = previousMoves[previousMoves.length - 1]
@@ -203,6 +288,7 @@ export function ChessBoard({
 
     setGame(nextGame)
     gameOverSoundPlayed.current = false
+    setAiThinking(false)
 
     const previousMoves = nextGame.history({ verbose: true })
     const previous = previousMoves[previousMoves.length - 1]
@@ -212,6 +298,14 @@ export function ChessBoard({
   }
 
   function reset() {
+    const confirmed = window.confirm(
+      'Start a new game? Your current game will be lost.'
+    )
+
+    if (!confirmed) return
+
+    requestIdRef.current++
+
     setGame(new Chess())
     setSelected(null)
     setLastMove(null)
@@ -219,6 +313,8 @@ export function ChessBoard({
 
     setWhiteTime(INITIAL_TIME)
     setBlackTime(INITIAL_TIME)
+    setGameStarted(false)
+    setAiThinking(false)
 
     gameOverSoundPlayed.current = false
   }
@@ -253,30 +349,80 @@ export function ChessBoard({
         ? 'Stalemate! Draw'
         : game.isDraw()
           ? 'Draw!'
-          : game.isCheck()
-            ? `${turn === 'w' ? 'White' : 'Black'} is in Check!`
-            : turn === 'w'
-              ? 'White to move'
-              : 'Black to move'
+          : aiThinking
+            ? 'Computer is thinking...'
+            : game.isCheck()
+              ? `${turn === 'w' ? 'White' : 'Black'} is in Check!`
+              : turn === 'w'
+                ? 'White to move'
+                : 'Black to move'
 
   const promotionPieces: PromotionPiece[] = ['q', 'r', 'b', 'n']
 
+  const whiteName =
+    opponent === 'ai' && playerColor === 'b' ? 'Computer' : 'You'
+
+  const blackName =
+    opponent === 'ai' && playerColor === 'w' ? 'Computer' : 'You'
+
+  const winnerColor = clockExpired
+    ? whiteTime === 0
+      ? 'b'
+      : 'w'
+    : game.isCheckmate()
+      ? turn === 'w'
+        ? 'b'
+        : 'w'
+      : null
+
+  const resultTitle = winnerColor
+    ? `${winnerColor === 'w' ? whiteName : blackName} Wins!`
+    : 'Game Drawn!'
+
+  const resultReason = clockExpired
+    ? 'Time is up!'
+    : game.isCheckmate()
+      ? 'Victory by checkmate'
+      : game.isStalemate()
+        ? 'Stalemate'
+        : 'Draw by chess rules'
+
+  function startNewGameFromResult() {
+    requestIdRef.current++
+
+    setGame(new Chess())
+    setSelected(null)
+    setLastMove(null)
+    setPendingPromotion(null)
+
+    setWhiteTime(INITIAL_TIME)
+    setBlackTime(INITIAL_TIME)
+    setGameStarted(false)
+    setAiThinking(false)
+
+    gameOverSoundPlayed.current = false
+  }
+
   return (
     <div className="relative flex w-full flex-col gap-4 rounded-2xl border border-border bg-card/60 p-4 shadow-2xl shadow-black/60 sm:p-5">
+
       {/* Black Player */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className="piece-black text-xl">{GLYPHS.k}</span>
           <div>
-            <p className="text-sm font-semibold">Magnus_Vale</p>
-            <p className="text-xs text-muted-foreground">2412</p>
+            <p className="text-sm font-semibold">{blackName}</p>
+            <p className="text-xs text-muted-foreground">
+              {blackName === 'Computer' ? difficulty.toUpperCase() : 'Player'}
+            </p>
           </div>
         </div>
 
         <span
           className={cn(
             'rounded-md bg-card px-3 py-1.5 font-mono text-sm',
-            turn === 'b' && !gameOver && 'border border-primary text-primary'
+            turn === 'b' && !gameOver &&
+              'border border-primary text-primary'
           )}
         >
           {formatTime(blackTime)}
@@ -314,6 +460,7 @@ export function ChessBoard({
                   role="gridcell"
                   aria-label={label}
                   onClick={() => handleSquare(r, c)}
+                  disabled={gameOver || isAITurn}
                   className={cn(
                     'relative flex items-center justify-center outline-none transition-colors focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
                     light ? 'bg-board-light' : 'bg-board-dark',
@@ -376,15 +523,18 @@ export function ChessBoard({
         <div className="flex items-center gap-3">
           <span className="piece-white text-xl">{GLYPHS.k}</span>
           <div>
-            <p className="text-sm font-semibold">You</p>
-            <p className="text-xs text-muted-foreground">2148</p>
+            <p className="text-sm font-semibold">{whiteName}</p>
+            <p className="text-xs text-muted-foreground">
+              {whiteName === 'Computer' ? difficulty.toUpperCase() : 'Player'}
+            </p>
           </div>
         </div>
 
         <span
           className={cn(
             'rounded-md bg-card px-3 py-1.5 font-mono text-sm',
-            turn === 'w' && !gameOver && 'border border-primary text-primary'
+            turn === 'w' && !gameOver &&
+              'border border-primary text-primary'
           )}
         >
           {formatTime(whiteTime)}
@@ -429,7 +579,7 @@ export function ChessBoard({
               className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:border-primary/50"
             >
               <RotateCcw className="size-3.5" />
-              Reset
+              New Game
             </button>
           </div>
         </div>
@@ -484,6 +634,40 @@ export function ChessBoard({
                   </span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Game Result Screen */}
+      {gameOver && (
+        <div className="absolute inset-0 z-[60] flex items-center justify-center rounded-2xl bg-black/80 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-primary/40 bg-card p-7 text-center shadow-2xl">
+            <div className="mb-4 text-5xl">♟</div>
+
+            <h2 className="text-3xl font-bold">
+              {resultTitle}
+            </h2>
+
+            <p className="mt-3 text-muted-foreground">
+              {resultReason}
+            </p>
+
+            <div className="mt-7 flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={startNewGameFromResult}
+                className="w-full rounded-lg bg-primary px-5 py-3 font-semibold text-primary-foreground hover:opacity-90"
+              >
+                New Game
+              </button>
+
+              <Link
+                href="/"
+                className="w-full rounded-lg border border-border px-5 py-3 font-semibold hover:bg-background"
+              >
+                Return to Home
+              </Link>
             </div>
           </div>
         </div>
